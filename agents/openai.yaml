@@ -1,0 +1,4 @@
+interface:
+  display_name: "MasterGo 到 ArkUI 布局"
+  short_description: "无 MasterGo MCP 时，导出指定区域并实现 ArkUI 布局"
+  default_prompt: "用 $mastergo-to-arkui-layout 处理这个 MasterGo 分享稿，先确认设计区域，再导出 DSL 和切图并对齐 ArkUI 布局。"
