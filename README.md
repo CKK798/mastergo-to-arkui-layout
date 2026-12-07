@@ -88,10 +88,21 @@ python scripts/validate_bundle.py "/path/to/region" --expected-layer "101:20"
 
 退出码 `0` 表示校验通过，`1` 表示存在估算或资料缺口，`2` 表示结构、选区或文件引用存在错误。校验器只读取本地交付包。
 
+## 离线 UI 摘要
+
+使用已有区域交付包时，可按图层 ID 查看尺寸、样式、坐标基准和证据缺口。摘要只读取本地 DSL，通过标准输出提供 Markdown。
+
+```bash
+python scripts/summarize_bundle.py "/path/to/region" --layer "101:20" --max-depth 3 --max-nodes 30
+```
+
+省略 `--layer` 时会概览整个区域。布局和资源的最终核对仍以完整 DSL 和设计证据为准。
+
 ## 仓库导航
 
 - [SKILL.md](SKILL.md) · 技能入口和完整执行流程
 - [区域交付格式](references/design-artifacts.md) · DSL、证据和切图规范
 - [ArkUI 实施与验证](references/arkui-layout.md) · 页面映射、交互基线和验证要求
 - [离线校验器](scripts/validate_bundle.py) · 检查交付包的结构、选区和切图文件
+- [离线 UI 摘要工具](scripts/summarize_bundle.py) · 按图层查看现有交付包
 - [可选的 Codex 技能元数据](agents/openai.yaml) · 技能展示与调用配置
