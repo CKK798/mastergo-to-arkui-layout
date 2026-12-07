@@ -49,6 +49,16 @@ python "<skill目录>/scripts/validate_bundle.py" "<区域目录或DSL文件>" -
 
 旧版 DSL 没有 `assets` 时，脚本从切图清单第一列读取旧资源文件名并校验，无需重写历史交付物。此检查读取本地区域数据，图像渲染、画板版本确认和交互测试仍在对应阶段完成。
 
+## 可选的离线 UI 摘要
+
+用户需要概览选区或定位特定节点时，可从已有的区域目录或布局 DSL 生成 Markdown 摘要。用 `--layer` 选定子树，用 `--max-depth` 和 `--max-nodes` 控制展示范围。摘要输出到终端，可按需保存为 `ui-summary.md`。
+
+```text
+python "<skill目录>/scripts/summarize_bundle.py" "<区域目录或DSL文件>" --max-depth 3 --max-nodes 30
+```
+
+摘要分别标明根节点和子节点的坐标基准。排版与资源核对仍以完整 DSL 和可核验的证据为准。
+
 ## 切图格式与导入
 
 | 画面特征 | 优先方案 |
