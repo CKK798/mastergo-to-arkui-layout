@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -27,23 +27,41 @@ function mockBrowser(mode) {
     getLayerData: () => ({}),
   } } };
 
+  const profile = mode === 'profile';
+  const port = profile || mode === 'custom-port' ? 9333 : 9222;
+  const tab = { type: 'page', targetId: 'example', url: 'https://mastergo.com/file/12?page_id=1%3A1',
+    webSocketDebuggerUrl: 'ws://localhost:' + port + '/devtools/page/example' };
   globalThis.fetch = async url => {
+    if (profile || !url.startsWith('http://127.0.0.1:' + port + '/')) {
+      throw new Error('Unexpected CDP HTTP endpoint: ' + url);
+    }
     if (mode === 'offline') throw new Error('connection refused');
-    const tab = { type: 'page', url: 'https://mastergo.com/file/12?page_id=1%3A1',
-      webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/example' };
     if (url.endsWith('/json/list')) return { ok: true, json: async () => mode === 'closed' ? [] : [tab] };
     if (mode === 'closed' && url.includes('/json/new?')) return { ok: true, json: async () => tab };
     throw new Error('Unexpected browser operation');
   };
   globalThis.WebSocket = class {
-    constructor() { queueMicrotask(() => this.onopen()); }
+    constructor(url) {
+      const kind = profile ? '/devtools/browser/profile' : '/devtools/page/example';
+      if (url.href !== 'ws://127.0.0.1:' + port + kind) throw new Error('Unexpected CDP WebSocket: ' + url.href);
+      queueMicrotask(() => this.onopen());
+    }
     close() { this.onclose?.(); }
     send(data) {
-      const { id, method, params } = JSON.parse(data);
-      if (method !== 'Runtime.evaluate') throw new Error('An already loaded tab should not navigate');
-      queueMicrotask(() => this.onmessage({ data: JSON.stringify({
-        id, result: { result: { value: globalThis.evaluateFixture(params.expression, { window }) } },
-      }) }));
+      const { id, method, params, sessionId } = JSON.parse(data);
+      const reply = result => queueMicrotask(() => this.onmessage({ data: JSON.stringify({ id, result, sessionId }) }));
+      if (profile && method === 'Target.getTargets' && !sessionId) {
+        reply({ targetInfos: [{ ...tab, targetId: 'unrelated', url: 'https://example.com' }, tab] });
+        return;
+      }
+      if (profile && method === 'Target.attachToTarget' && params.targetId === 'example' && params.flatten && !sessionId) {
+        reply({ sessionId: 'mastergo' });
+        return;
+      }
+      if (method !== 'Runtime.evaluate' || (profile && sessionId !== 'mastergo')) {
+        throw new Error('Only the matched, already loaded MasterGo tab should be evaluated');
+      }
+      reply({ result: { value: globalThis.evaluateFixture(params.expression, { window }) } });
     }
   };
 }
@@ -81,6 +99,43 @@ test('CDP checks report readiness, candidates and actionable failures without cr
     assert.equal(result.code, 1);
     assert.equal(result.status.status, status);
   }
+});
+
+test('the check can reuse an authorized non-default HTTP port', () => {
+  const result = runCapture('custom-port', '--check', '--cdp-port=9333', '--page=1:1', '--layer=1:2');
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(result.status.status, 'READY');
+  assert.equal(result.status.port, 9333);
+  assert.equal(result.status.transport, 'http');
+});
+
+test('a browser with DevToolsActivePort reuses the existing tab through the browser WebSocket', async context => {
+  const root = await mkdtemp(path.join(tmpdir(), 'mg-profile-'));
+  context.after(() => rm(root, { recursive: true, force: true }));
+  const args = ['--cdp-user-data-dir=' + root, '--page=1:1', '--layer=1:2'];
+  const missing = runCapture('profile', '--check', ...args);
+  assert.equal(missing.code, 1);
+  assert.equal(missing.status.status, 'CDP_UNAVAILABLE');
+  assert.equal(missing.status.phase, 'connect');
+  assert.match(missing.status.detail, /DevToolsActivePort/);
+
+  const portFile = path.join(root, 'DevToolsActivePort');
+  await writeFile(portFile, '9333\r\nws://example.com/devtools/browser/profile\r\n');
+  const invalid = runCapture('profile', '--check', ...args);
+  assert.equal(invalid.code, 1);
+  assert.equal(invalid.status.phase, 'connect');
+
+  await writeFile(portFile, '9333\r\n/devtools/browser/profile\r\n');
+  const output = path.join(root, 'out');
+  const checked = runCapture('profile', '--check', ...args, '--out=' + output);
+  assert.equal(checked.code, 0, checked.stderr);
+  assert.equal(checked.status.status, 'READY');
+  assert.equal(checked.status.transport, 'browser_websocket');
+  assert.equal(checked.status.port, 9333);
+  assert.equal(existsSync(output), false);
+  const exported = runCapture('profile', ...args, '--out=' + output);
+  assert.equal(exported.code, 0, exported.stderr);
+  assert.equal(existsSync(path.join(output, 'raw/pages/Fixture__1_1__layer_1_2.json')), true);
 });
 
 test('a warm CDP export reads the selected artboard without navigation', async context => {

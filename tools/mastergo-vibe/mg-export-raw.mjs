@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
-import { attach, listPages, newPage, sleep } from './cdp-lib.mjs';
+import { connectCdp, sleep } from './cdp-lib.mjs';
 import { saveRawDump } from './raw-dump.mjs';
 
 const args = process.argv.slice(2);
@@ -15,13 +15,16 @@ const pageId = arg('page');
 const layerId = arg('layer');
 const checkOnly = args.includes('--check');
 const openTab = args.includes('--open');
+const cdpPort = arg('cdp-port');
+const cdpUserDataDir = arg('cdp-user-data-dir');
 const force = args.includes('--force');
 const excluded = new Set(arg('exclude').split(',').map(id => id.trim()).filter(Boolean));
 const validId = id => /^\d+:\d+$/.test(id);
 
 if (!/^\d+$/.test(fileId) || (pageId && !validId(pageId)) ||
-    (layerId && (!pageId || !validId(layerId))) || (checkOnly && openTab)) {
-  console.error('用法: node mg-export-raw.mjs --file=<ID> [--page=<ID>] [--layer=<ID>] [--check | --open] [--out=<目录>]');
+    (layerId && (!pageId || !validId(layerId))) || (checkOnly && openTab) ||
+    (cdpPort && (cdpUserDataDir || !/^[1-9]\d{0,4}$/.test(cdpPort) || Number(cdpPort) > 65535))) {
+  console.error('用法: node mg-export-raw.mjs --file=<ID> [--page=<ID>] [--layer=<ID>] [--check | --open] [--cdp-port=<端口> | --cdp-user-data-dir=<目录>] [--out=<目录>]');
   process.exit(2);
 }
 
@@ -33,7 +36,7 @@ const started = performance.now();
 const waitable = new Set(['EDITOR_NOT_READY', 'PAGE_NOT_READY']);
 const messages = {
   NODE_UNSUPPORTED: 'CDP 检查和采集需要 Node.js 22 或更新版本。',
-  CDP_UNAVAILABLE: '无法连接本机 CDP 127.0.0.1:9222。请检查已授权的浏览器调试会话。',
+  CDP_UNAVAILABLE: '未能通过本次选择的 CDP 连接读取目标。普通浏览器标签页需要浏览器提供并授权调试会话。',
   TARGET_NOT_OPEN: '调试浏览器中没有目标 MasterGo 文件。可在该会话中打开链接后重试。',
   LOGIN_REQUIRED: '请在已授权的调试浏览器中登录 MasterGo 后重试。',
   ACCESS_DENIED: '当前浏览器会话无权查看该 MasterGo 文件。',
@@ -128,36 +131,31 @@ async function main() {
     report('NODE_UNSUPPORTED');
     return 2;
   }
-  let targets;
+  const transport = cdpUserDataDir ? 'browser_websocket' : 'http';
+  let cdp;
+  let phase = 'connect';
   try {
-    targets = await listPages();
-  } catch {
-    report('CDP_UNAVAILABLE');
-    return 1;
-  }
-  const fileTabs = targets.filter(tab => tab.type === 'page' && targetPage(tab.url) !== null);
-  let tab = fileTabs.find(candidate => targetPage(candidate.url) === pageId) ?? fileTabs[0];
-  if (!tab && !checkOnly && openTab) {
-    tab = await newPage(pageId ? baseUrl + '?page_id=' + encodeURIComponent(pageId) : baseUrl);
-  }
-  if (!tab) {
-    report('TARGET_NOT_OPEN', { fileId, pageId, layerId });
-    return 1;
-  }
+    cdp = await connectCdp(Number(cdpPort || 9222), cdpUserDataDir);
+    phase = 'list_targets';
+    const targets = await cdp.listPages();
+    const fileTabs = targets.filter(tab => tab.type === 'page' && targetPage(tab.url) !== null);
+    let tab = fileTabs.find(candidate => targetPage(candidate.url) === pageId) ?? fileTabs[0];
+    if (!tab && !checkOnly && openTab) {
+      phase = 'open_target';
+      tab = await cdp.newPage(pageId ? baseUrl + '?page_id=' + encodeURIComponent(pageId) : baseUrl);
+    }
+    if (!tab) {
+      report('TARGET_NOT_OPEN', { fileId, pageId, layerId, transport, port: cdp.port });
+      return 1;
+    }
 
-  let connection;
-  try {
-    connection = await attach(tab.webSocketDebuggerUrl);
-  } catch {
-    report('CDP_UNAVAILABLE');
-    return 1;
-  }
-  const { ws, send } = connection;
-  try {
+    phase = 'attach_target';
+    const send = await cdp.attachPage(tab);
+    phase = 'read_design';
     let loaded = await inspect(send, pageId, layerId, true);
     if (checkOnly) {
       const status = loaded.ok ? (layerId ? 'READY' : 'SELECTION_REQUIRED') : loaded.err;
-      report(status, { fileId, pageId, layerId, ...loaded });
+      report(status, { fileId, pageId, layerId, transport, port: cdp.port, ...loaded });
       return loaded.ok ? 0 : 1;
     }
 
@@ -210,8 +208,13 @@ async function main() {
       }
     }
     return failed || !pages.length ? 1 : 0;
+  } catch (error) {
+    if (phase === 'read_design') throw error;
+    report('CDP_UNAVAILABLE', { transport, phase, port: cdp?.port ?? (cdpUserDataDir ? undefined : Number(cdpPort || 9222)),
+      detail: error.cause?.code ?? error.message });
+    return 1;
   } finally {
-    ws.close();
+    cdp?.close();
   }
 }
 

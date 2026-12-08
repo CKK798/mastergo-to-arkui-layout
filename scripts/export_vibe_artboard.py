@@ -38,9 +38,15 @@ def main():
     parser.add_argument("url", help="MasterGo file, page or artboard link")
     parser.add_argument("--check", action="store_true", help="Inspect an open CDP target without navigating or writing files")
     parser.add_argument("--open", action="store_true", help="Allow opening the file as a new tab in the authorized CDP browser")
+    connection = parser.add_mutually_exclusive_group()
+    connection.add_argument("--cdp-port", type=int, help="Authorized localhost CDP port (default: 9222)")
+    connection.add_argument("--cdp-user-data-dir", type=Path,
+                            help="User data root of an already authorized browser, containing DevToolsActivePort")
     parser.add_argument("--vibe-out", type=Path, help="New directory for Vibe source data")
     add_output_arguments(parser)
     args = parser.parse_args()
+    if args.cdp_port is not None and not 1 <= args.cdp_port <= 65535:
+        parser.error("--cdp-port must be between 1 and 65535")
     try:
         file_id, page, layer = selection(args.url, require_artboard=not args.check)
         scripts = Path(__file__).resolve().parent
@@ -49,6 +55,10 @@ def main():
             "node", str(exporter / "mg-export-raw.mjs"),
             f"--file={file_id}", f"--page={page}", f"--layer={layer}",
         ]
+        if args.cdp_port is not None:
+            capture.append(f"--cdp-port={args.cdp_port}")
+        if args.cdp_user_data_dir is not None:
+            capture.append(f"--cdp-user-data-dir={args.cdp_user_data_dir.resolve()}")
         if args.check:
             if args.open or args.vibe_out or any(value is not None for value in (args.out, args.project_root, args.region)):
                 parser.error("--check does not accept --open or output arguments")
