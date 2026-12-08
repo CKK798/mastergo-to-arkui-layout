@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { saveRawDump } from './raw-dump.mjs';
 import { attach, listPages, newPage, sleep } from './cdp-lib.mjs';
 
 const args = process.argv.slice(2);
@@ -130,19 +131,9 @@ const readPageList = async () => {
 const pullDump = async (destFile) => {
   const len = await evalJS('window.__mgDump ? window.__mgDump.length : 0', 30000);
   if (!len) throw new Error('NO_DUMP');
-  if (fs.existsSync(destFile)) fs.unlinkSync(destFile);
-  const fd = fs.openSync(destFile, 'w');
-  let off = 0;
-  while (off < len) {
-    const end = Math.min(off + CHUNK, len);
-    const piece = await evalJS(`(() => { const s = window.__mgDump.substring(${off}, ${end}); const c = s.length ? s.charCodeAt(s.length - 1) : 0; return { s, c }; })()`, 90000);
-    let s = piece.s;
-    let adv = end - off;
-    if (piece.c >= 0xd800 && piece.c <= 0xdbff) { s = s.slice(0, -1); adv -= 1; }
-    fs.writeSync(fd, Buffer.from(s, 'utf8'));
-    off += adv;
-  }
-  fs.closeSync(fd);
+  await saveRawDump(destFile, len, CHUNK, async (start, end) => {
+    return evalJS(`window.__mgDump.substring(${start}, ${end})`, 90000);
+  });
   await evalJS('window.__mgDump = null', 30000);
   return len;
 };
@@ -152,7 +143,19 @@ const slugOf = (pg) => `${(pg.name || 'page').replace(/[\\/:*?"<>|%\s]+/g, '_').
 const exportPage = async (pg) => {
   const layerSuffix = LAYER_ID ? '__layer_' + LAYER_ID.replace(':', '_') : '';
   const dest = path.join(RAW_DIR, slugOf(pg) + layerSuffix + '.json');
-  if (fs.existsSync(dest) && !FORCE) { log(`SKIP ${pg.id} ${pg.name}（已存在，--force 覆盖）`); return true; }
+  if (fs.existsSync(dest) && !FORCE) {
+    try {
+      const cached = JSON.parse(fs.readFileSync(dest, 'utf8'));
+      const matchesLayer = !LAYER_ID || (cached.artboards.length === 1 && cached.artboards[0].id === LAYER_ID);
+      if (cached.fileId === FILE_ID && cached.page.id === pg.id && Array.isArray(cached.artboards) && matchesLayer) {
+        log(`SKIP ${pg.id} ${pg.name}（已存在，--force 覆盖）`);
+        return true;
+      }
+    } catch {
+      // Older interrupted transfers may have left a partial JSON file.
+    }
+    log(`  忽略不完整或选区不符的导出缓存：${path.basename(dest)}`);
+  }
   log(`PAGE ${pg.id} ${pg.name}`);
   let st = null;
   for (let attempt = 1; attempt <= 3 && !(st && st.ok); attempt++) {
