@@ -24,6 +24,8 @@ description: 无法使用 MasterGo MCP 时，从浏览器读取用户指定的 M
 
 ## [2/6] 生成 DSL 和切图
 
+对已确认的单张画板，可按 [MasterGo Vibe 导出与导入](references/vibe-import.md) 使用用户授权的本机浏览器走命令行导出，或导入现有 Vibe 数据包。两条路径均生成下文定义的区域交付包。
+
 读 [区域交付格式](references/design-artifacts.md)。在用户指定目录交付。未指定时，在项目根目录的上一级使用 `<项目目录名>_DSL_Icon/<区域名>/`，目录不存在时创建。例如项目路径为 `D:\Workspace\example-app` 时，搜索区域交付到 `D:\Workspace\example-app_DSL_Icon\mall-search\`。使用浏览器可见的图层、标注和选区导出功能。按 [离线校验](references/design-artifacts.md#离线校验) 检查 DSL、选区和切图清单。缺失的设计属性或素材写入清单；若它们影响某个组件的可靠实现，说明所需的补充资料，并继续有可靠设计依据的部分。复用已有交付物时先校验，再对照用户确认的版本。用户只要求导出时，在本阶段交付并结束。
 
 ## [3/6] 定位页面并确认实施方式

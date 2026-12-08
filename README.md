@@ -98,6 +98,10 @@ python scripts/summarize_bundle.py "/path/to/region" --layer "101:20" --max-dept
 
 省略 `--layer` 时会概览整个区域。布局和资源的最终核对仍以完整 DSL 和设计证据为准。
 
+## 其他 Agent 如何读取设计稿
+
+能执行本地命令的 Agent 可以使用 [MasterGo Vibe 导出与导入](references/vibe-import.md) 中的命令行入口，连接用户已登录并授权使用的本机浏览器，按链接中的图层 ID 导出单张画板。已经拥有 Vibe 数据包时，可直接离线转换为本技能的 DSL 与切图清单。两种入口均可接续原有 ArkUI 流程。
+
 ## 仓库导航
 
 - [SKILL.md](SKILL.md) · 技能入口和完整执行流程
