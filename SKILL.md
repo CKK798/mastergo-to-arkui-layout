@@ -26,7 +26,9 @@ description: 无法使用 MasterGo MCP 时，从浏览器读取用户指定的 M
 
 按 [MasterGo Vibe 导出与导入](references/vibe-import.md) 选择入口。已就绪的 CDP 页面直接复用。有 Vibe 包时走离线导入。浏览器取证按同一个区域交付格式组织节点、图片和可用的预览。拿到可信画板信息后，先给名称、图层 ID、尺寸和已发现的缺口。目标已明确时继续准备 DSL 和素材。
 
-读 [区域交付格式](references/design-artifacts.md)。在用户指定目录交付。未指定时，在项目根目录的上一级使用 `<项目目录名>_DSL_Icon/<区域名>/`，目录不存在时创建。例如项目路径为 `D:\Workspace\example-app` 时，搜索区域交付到 `D:\Workspace\example-app_DSL_Icon\mall-search\`。按 [离线校验](references/design-artifacts.md#离线校验) 检查 DSL、选区和切图清单。遇到 `invalid` 时先解决具体错误。布局实施可先看 [UI 摘要](references/design-artifacts.md#可选的离线-ui-摘要)，再按需读取完整节点。缺失的设计属性或素材写入清单；若它们影响某个组件的可靠实现，说明所需的补充资料，并继续有可靠设计依据的部分。复用已有交付物时先校验，再对照用户确认的版本。用户只要求导出时，在本阶段交付并结束。
+先确认目标 HarmonyOS 项目的绝对根路径，再按 [交付路径](references/design-artifacts.md#交付路径) 解析、核对并写入最终区域目录。用户未指定输出时，默认落在项目同级的 `<项目目录名>_DSL_Icon/<区域名>/`。权限受限时申请对目标路径的必要写权限，或由用户指定其他位置。临时取证可继续，交付前必须核对最终落盘目录。
+
+按 [离线校验](references/design-artifacts.md#离线校验) 检查 DSL、选区和切图清单。遇到 `invalid` 时先解决具体错误。布局实施可先看 [UI 摘要](references/design-artifacts.md#可选的离线-ui-摘要)，再按需读取完整节点。缺失的设计属性或素材写入清单；若它们影响某个组件的可靠实现，说明所需的补充资料，并继续有可靠设计依据的部分。复用已有交付物时先校验，再对照用户确认的版本。用户只要求导出时，在本阶段交付并结束。
 
 ## [3/6] 定位页面并确认实施方式
 

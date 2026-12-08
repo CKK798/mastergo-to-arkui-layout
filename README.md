@@ -92,7 +92,7 @@ flowchart TD
 
 ## 交付物与资源归档
 
-默认把交付包放在项目根目录的上一级，格式为 `<项目目录名>_DSL_Icon/<区域名>/`。调用时可指定其他输出目录。
+默认把交付包放在目标 HarmonyOS 项目的同级目录。导出或导入时传 `--project-root "<项目绝对根路径>" --region "<区域名>"`，路径格式为 `<项目目录名>_DSL_Icon/<区域名>/`。用户指定其他目录时传 `--out`。浏览器取证可先运行路径解析工具。 [交付路径](references/design-artifacts.md#交付路径)
 
 ```text
 Workspace/

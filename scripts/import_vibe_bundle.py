@@ -10,6 +10,8 @@ import sys
 from urllib.parse import urlencode
 from uuid import uuid4
 
+from resolve_bundle_output import add_output_arguments, resolve_bundle_output
+
 
 FORMATS = {".svg", ".webp", ".png", ".jpg", ".jpeg"}
 CAPTURE = "mastergo_vibe_export"
@@ -229,13 +231,14 @@ def main():
     parser.add_argument("bundle", type=Path)
     parser.add_argument("--layer", required=True, help="Exact MasterGo artboard layer ID")
     parser.add_argument("--page", help="Expected MasterGo page ID")
-    parser.add_argument("--out", required=True, type=Path)
+    add_output_arguments(parser)
     args = parser.parse_args()
     try:
-        import_bundle(args.bundle, args.out, args.layer, args.page)
-    except (OSError, ValueError, TypeError, KeyError, OverflowError) as exc:
+        output = resolve_bundle_output(args)
+        import_bundle(args.bundle, output, args.layer, args.page)
+    except (OSError, RuntimeError, ValueError, TypeError, KeyError, OverflowError) as exc:
         parser.exit(2, f"ERROR: {exc}\n")
-    print(args.out)
+    print(output)
 
 
 if __name__ == "__main__":

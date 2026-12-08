@@ -31,9 +31,11 @@ python scripts/export_vibe_artboard.py "<MasterGo 文件、页面或画板链接
 ```
 
 ```text
-python scripts/export_vibe_artboard.py "<含 page_id 和 layer_id 的 MasterGo 链接>" --vibe-out "<新的 Vibe 中间目录>" --out "<新区域目录>"
+python scripts/export_vibe_artboard.py "<含 page_id 和 layer_id 的 MasterGo 链接>" --vibe-out "<新的 Vibe 中间目录>" --project-root "<HarmonyOS 项目绝对根路径>" --region "<区域名>"
 python scripts/validate_bundle.py "<新区域目录>" --expected-layer "101:20"
 ```
+
+脚本按 [交付路径](design-artifacts.md#交付路径) 将最终包写入项目同级的 `_DSL_Icon` 目录。用户指定其他最终目录时，使用 `--out "<新区域目录>"`。`--vibe-out` 只用于中间文件，须和最终目录分开。
 
 导出只处理已确认的单张画板。已有就绪页面时直接复用，必要时会导航目标标签页。用户同意在调试会话里新开标签页时，可在导出命令加 `--open`。导出会尽早输出画板摘要，随后输出采集、素材、Vibe 构建和导入的耗时。局部层级或复杂分组可使用浏览器可见功能确认并取证。设计器接口或权限使 CDP 无法访问时，也可从已有区域包接续。
 
@@ -41,10 +43,10 @@ python scripts/validate_bundle.py "<新区域目录>" --expected-layer "101:20"
 
 ## 导入已有 Vibe 包
 
-离线导入只需要 Python 3.9+。按画板精确 ID 导入，可用 `--page` 进一步校验页面。输出目录须为新目录。
+离线导入只需要 Python 3.9+。按画板精确 ID 导入，可用 `--page` 进一步校验页面。输出目录须为新目录。也可用 `--out "<新区域目录>"` 指定用户选择的位置。
 
 ```text
-python scripts/import_vibe_bundle.py "<Vibe 数据包>" --layer "101:20" --page "101:10" --out "<新区域目录>"
+python scripts/import_vibe_bundle.py "<Vibe 数据包>" --layer "101:20" --page "101:10" --project-root "<HarmonyOS 项目绝对根路径>" --region "<区域名>"
 python scripts/validate_bundle.py "<新区域目录>" --expected-layer "101:20"
 ```
 

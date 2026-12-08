@@ -8,6 +8,8 @@ import sys
 from time import perf_counter
 from urllib.parse import parse_qs, urlsplit
 
+from resolve_bundle_output import add_output_arguments, resolve_bundle_output
+
 
 def selection(url, require_artboard=True):
     parsed = urlsplit(url)
@@ -37,7 +39,7 @@ def main():
     parser.add_argument("--check", action="store_true", help="Inspect an open CDP target without navigating or writing files")
     parser.add_argument("--open", action="store_true", help="Allow opening the file as a new tab in the authorized CDP browser")
     parser.add_argument("--vibe-out", type=Path, help="New directory for Vibe source data")
-    parser.add_argument("--out", type=Path, help="New directory for the ArkUI layout bundle")
+    add_output_arguments(parser)
     args = parser.parse_args()
     try:
         file_id, page, layer = selection(args.url, require_artboard=not args.check)
@@ -48,15 +50,15 @@ def main():
             f"--file={file_id}", f"--page={page}", f"--layer={layer}",
         ]
         if args.check:
-            if args.open or args.out or args.vibe_out:
-                parser.error("--check does not accept --open, --out or --vibe-out")
+            if args.open or args.vibe_out or any(value is not None for value in (args.out, args.project_root, args.region)):
+                parser.error("--check does not accept --open or output arguments")
             return subprocess.run([*capture, "--check"]).returncode
-        if not args.vibe_out or not args.out:
-            parser.error("export requires --vibe-out and --out")
+        if not args.vibe_out:
+            parser.error("export requires --vibe-out")
         vibe = args.vibe_out.resolve()
-        output = args.out.resolve()
+        output = resolve_bundle_output(args).resolve()
         if vibe.exists() or output.exists() or vibe.is_relative_to(output) or output.is_relative_to(vibe):
-            raise ValueError("Use two new, separate output directories")
+            raise ValueError(f"Use two new, separate output directories: Vibe {vibe}; ArkUI bundle {output}")
         if args.open:
             capture.append("--open")
         common = f"--out={vibe}"
@@ -71,7 +73,7 @@ def main():
             start = perf_counter()
             subprocess.run(command, check=True)
             print(f"TIMING {stage}={(perf_counter() - start) * 1000:.0f}ms", file=sys.stderr, flush=True)
-    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+    except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as exc:
         parser.exit(2, f"ERROR: {exc}\n")
 
 

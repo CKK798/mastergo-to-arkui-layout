@@ -56,6 +56,41 @@ class VibeImportTest(unittest.TestCase):
         self.assertTrue((self.output / child["asset"]).is_file())
         self.assertEqual(len(list((self.output / "media").iterdir())), 1)
 
+    def test_import_cli_uses_project_sibling_from_an_unrelated_working_directory(self):
+        project = self.input.parent / "Example Project"
+        project.mkdir()
+        script = Path(__file__).resolve().parents[1] / "scripts/import_vibe_bundle.py"
+        result = subprocess.run(
+            [sys.executable, "-B", str(script), str(self.input), "--layer", "1:2", "--page", "1:1",
+             "--project-root", str(project), "--region", "product-detail"],
+            cwd=self.input, capture_output=True, text=True, encoding="utf-8",
+        )
+        expected = project.resolve().with_name("Example Project_DSL_Icon") / "product-detail"
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(Path(result.stdout.strip()), expected)
+        self.assertTrue((expected / "design.dsl.json").is_file())
+        self.assertTrue((expected / "切图清单.md").is_file())
+        self.assertTrue((expected / "media").is_dir())
+
+    def test_output_resolver_previews_path_and_honors_explicit_override(self):
+        project = self.input.parent / "Example Project"
+        project.mkdir()
+        script = Path(__file__).resolve().parents[1] / "scripts/resolve_bundle_output.py"
+        command = [sys.executable, "-B", str(script), "--project-root", str(project), "--region"]
+        expected = project.resolve().with_name("Example Project_DSL_Icon") / "product-detail"
+        for options, destination in [
+            (["product-detail"], expected),
+            (["product-detail", "--out", str(self.output)], self.output.resolve()),
+        ]:
+            with self.subTest(options=options):
+                result = subprocess.run([*command, *options], cwd=self.input, capture_output=True,
+                                        text=True, encoding="utf-8")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(Path(result.stdout.strip()), destination)
+                self.assertFalse(destination.exists())
+        traversal = subprocess.run([*command, "../outside"], cwd=self.input, capture_output=True)
+        self.assertEqual(traversal.returncode, 2)
+
     def test_validation_distinguishes_capture_notes_gaps_and_errors(self):
         def validate():
             return subprocess.run(
