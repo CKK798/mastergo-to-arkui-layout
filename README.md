@@ -10,7 +10,7 @@
 
 ## 安装
 
-准备支持 Agent Skills 的工具。直接从 MasterGo 导出时，工具需能操作已获得查看权限的浏览器会话。修改 ArkUI 布局需要能读写目标 HarmonyOS 项目，构建和设备回归使用该项目实际配置的 DevEco 工具链。使用已有区域交付包时，可以直接跳过浏览器导出。
+准备支持 Agent Skills 的工具。直接从 MasterGo 导出时，优先复用有查看权限的本机 CDP 调试会话，也可通过 Agent 的浏览器操作读取设计。修改 ArkUI 布局需要能读写目标 HarmonyOS 项目，构建和设备回归使用该项目实际配置的 DevEco 工具链。使用已有区域交付包时，可以直接跳过浏览器导出。
 
 在目标项目根目录克隆仓库，并将完整技能目录放到所用工具的技能路径。私有仓库的使用者需先取得仓库访问权限。
 
@@ -24,7 +24,7 @@
 以 Codex 的项目级目录为例。使用其他工具时，把目标路径替换为对应表项。
 
 ```bash
-git clone https://github.com/CKK798/mastergo-to-arkui-layout.git .agents/skills/mastergo-to-arkui-layout
+git clone --branch v1.0.0 --single-branch https://github.com/CKK798/mastergo-to-arkui-layout.git .agents/skills/mastergo-to-arkui-layout
 ```
 
 安装后，从工具的技能选择器调用 `mastergo-to-arkui-layout`，也可在请求中直接指定技能名。查看 [Codex](https://learn.chatgpt.com/docs/build-skills#where-codex-loads-local-skills)、[Claude Code](https://code.claude.com/docs/en/skills)、[GitHub Copilot](https://code.visualstudio.com/docs/agents/reference/agent-skills-reference) 和 [Cursor](https://cursor.com/changelog/2-4) 的 Agent Skills 说明。
@@ -36,20 +36,50 @@ git clone https://github.com/CKK798/mastergo-to-arkui-layout.git .agents/skills/
 **只导出设计交付物**
 
 ```text
-使用 mastergo-to-arkui-layout 技能 处理我附上的 MasterGo 图层链接。
-导出该分组下的搜索输入态和空结果画板，只交付布局 DSL、切图和切图清单。
+使用 mastergo-to-arkui-layout 技能处理我附上的 MasterGo 画板链接。
+请先报告选中的画板，然后只交付 DSL、切图和切图清单。
 ```
 
 **对齐已有 ArkUI 页面**
 
 ```text
 使用 mastergo-to-arkui-layout 技能，按所附画板对齐当前 HarmonyOS 项目的商城搜索页。
-请先确认画板范围，再定位现有入口和对应组件。确认实施方式后做局部对齐，保留原有搜索、筛选和返回行为。
+请在原页面入口做局部对齐，保留已有的搜索、筛选和返回行为。
 ```
 
-提供图层链接、画板名称或圈选截图有助于定位。若分组包含多个候选版本或状态，请指定要采用的画板。若已拿到交付包，也可以直接提供含 `design.dsl.json` 的区域目录。
+**接续已有交付包**
+
+```text
+使用 mastergo-to-arkui-layout 技能，从我提供的 Vibe 包导入图层 101:20，交付 DSL 和切图。
+```
+
+也可以提供包含 `design.dsl.json` 的区域目录来继续实施。分组里有多个候选版本或状态时，技能会列出候选画板供选择。
 
 ## 工作流程
+
+```mermaid
+flowchart TD
+    A["提供 MasterGo 链接、Vibe 包或区域包"]
+    A --> B["1. 确认画板和设计状态"]
+    B --> C{"2. 交付包来源"}
+    C -->|MasterGo 链接| D{"CDP 能读取目标画板？"}
+    D -->|已就绪| E["精确采集并先给画板摘要"]
+    D -->|需要授权| F["确认新开调试会话或标签页"]
+    F -->|连接成功| E
+    F -->|跳过或失败| G["有查看权限的浏览器取证，或接收本地离线包"]
+    E --> H["生成 DSL、切图、清单及可用预览"]
+    G --> H
+    C -->|Vibe 包| H
+    C -->|区域包| I["校验选区、DSL 和素材"]
+    H --> I
+    I -->|有结构或引用错误| J["修正后校验"]
+    J --> I
+    I -->|仅导出| K["交付区域包及缺口"]
+    I -->|实施布局| L["3. 定位真实入口，确认对齐、重绘或新建"]
+    L --> M["4. 实施 ArkUI 布局"]
+    M --> N["5. 验证视觉、构建和原有交互"]
+    N --> O["6. 已有页面按确认清理闲置资源"]
+```
 
 | 阶段 | 交付或确认项 |
 | --- | --- |
@@ -98,7 +128,7 @@ python scripts/summarize_bundle.py "/path/to/region" --layer "101:20" --max-dept
 
 省略 `--layer` 时会概览整个区域。布局和资源的最终核对仍以完整 DSL 和设计证据为准。
 
-## 其他 Agent 如何读取设计稿
+## 进阶用法
 
 能执行本地命令的 Agent 可以使用 [MasterGo Vibe 导出与导入](references/vibe-import.md) 中的命令行入口，连接用户已登录并授权使用的本机浏览器，按链接中的图层 ID 导出单张画板。已经拥有 Vibe 数据包时，可直接离线转换为本技能的 DSL 与切图清单。两种入口均可接续原有 ArkUI 流程。
 

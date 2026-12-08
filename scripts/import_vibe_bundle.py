@@ -38,16 +38,32 @@ def evidence(status="verified", source=CAPTURE):
     return {"status": status, "source": source}
 
 
+def missing_board_nodes(folder, layer):
+    raw = within(folder, "raw/pages")
+    if raw.is_dir() and any(file.is_file() for file in raw.glob("*.json")):
+        return ValueError(
+            f"Artboard {layer} has no node file. Copy raw/pages and available assets to a new directory, "
+            "then rebuild it with mg-build-vibe.mjs --all-boards."
+        )
+    return ValueError(f"Artboard {layer} has no node file or raw data. Re-export the selected artboard from MasterGo.")
+
+
 def select_board(folder, layer, page_id):
     index = read_json(within(folder, "manifest.json"))
-    matches = [
-        board for board in index.get("pages", [])
-        if board["id"] == layer and (page_id is None or board.get("pageId") == page_id)
-    ]
+
+    def matches_selection(board):
+        return board["id"] == layer and (page_id is None or board.get("pageId") == page_id)
+
+    matches = [board for board in index.get("pages", []) if matches_selection(board)]
+    if not matches and any(matches_selection(board) for board in index.get("otherBoards", [])):
+        raise missing_board_nodes(folder, layer)
     if len(matches) != 1:
         raise ValueError(f"Expected one exported artboard for {layer}, found {len(matches)}")
     entry = matches[0]
-    data = read_json(within(folder, entry["json"]))
+    node_file = within(folder, entry["json"]) if entry.get("json") else None
+    if node_file is None or not node_file.is_file():
+        raise missing_board_nodes(folder, layer)
+    data = read_json(node_file)
     board = data["artboard"]
     if data.get("schemaVersion") != "1.0":
         raise ValueError("Expected Vibe artboard schema version 1.0")
@@ -56,6 +72,10 @@ def select_board(folder, layer, page_id):
     if not dimensions([board["width"], board["height"]]):
         raise ValueError("Artboard dimensions must be positive")
     return index, entry, data
+
+
+def import_evidence(status):
+    return evidence(status, "layout_inference" if status == "estimated" else CAPTURE)
 
 
 def convert_tree(source, folder, assets, gaps):
@@ -69,23 +89,38 @@ def convert_tree(source, folder, assets, gaps):
     ev = node["evidence"]
     if "bound" in source:
         node["bounds"] = [source["bound"][key] for key in ("x", "y", "width", "height")]
-        ev["bounds"] = evidence()
+        ev["bounds"] = import_evidence("estimated" if source.get("boundsEstimated") else "verified")
     else:
         ev["bounds"] = evidence("unavailable")
     if "layout" in source:
         node["layout"] = source["layout"]
+        for key, value in source.get("layoutEvidence", {}).items():
+            ev[f"layout.{key}"] = import_evidence(value)
     style = dict(source.get("style") or {})
     if "background" in style:
         style["fill"] = style["background"]
     text = source.get("text")
     if isinstance(text, dict):
+        properties = dict(text.get("evidence") or {})
         node["text"] = text.get("content", "")
-        ev["text"] = evidence()
-        style.update({key: value for key, value in text.items() if key not in ("content", "inferredFontSize")})
+        ev["text"] = import_evidence(properties.pop("content", "verified" if "content" in text else "unavailable"))
+        if "runs" in text:
+            node["textRuns"] = text["runs"]
+        if "textStyleId" in text:
+            node["textStyleId"] = text["textStyleId"]
+        style.update({key: value for key, value in text.items()
+                      if key not in ("content", "inferredFontSize", "runs", "textStyleId", "evidence")})
+        if not properties:
+            # Older bundles do not distinguish these defaults from measured styles.
+            for key in ("fontFamily", "fontWeight", "lineHeight", "color", "alignHorizontal", "alignVertical"):
+                if key in text:
+                    properties[key] = "estimated" if text[key] is not None else "unavailable"
         if text.get("inferredFontSize") is True:
-            ev["style.fontSize"] = evidence("estimated", "layout_inference")
+            properties["fontSize"] = "estimated"
         elif not dimensions([text.get("fontSize")]):
-            ev["style.fontSize"] = evidence("unavailable")
+            properties["fontSize"] = "unavailable"
+        for key, value in properties.items():
+            ev[f"style.{key}"] = import_evidence(value)
     if style:
         node["style"] = style
         for key in style:
@@ -107,11 +142,24 @@ def convert_tree(source, folder, assets, gaps):
                 size = [asset.get("width"), asset.get("height")]
                 if dimensions(size):
                     assets[candidate]["displaySize"] = size
+                pixels = [asset.get("pixelWidth"), asset.get("pixelHeight")]
+                if dimensions(pixels):
+                    assets[candidate]["pixelSize"] = pixels
+                if isinstance(asset.get("hasAlpha"), bool):
+                    assets[candidate]["hasAlpha"] = asset["hasAlpha"]
+                if asset.get("sourceRef"):
+                    assets[candidate]["sourceRef"] = asset["sourceRef"]
             node["asset"] = assets[candidate]["path"]
+            placement = {key: asset[key] for key in ("scaleMode", "transform") if key in asset}
+            if placement:
+                node["assetPlacement"] = placement
             ev["asset"] = evidence()
         else:
             ev["asset"] = evidence("unavailable")
             gaps.append(f"图层 {source['id']} 的切图文件不可用。")
+    elif node["type"] == "vector":
+        ev["asset"] = evidence("unavailable")
+        gaps.append(f"矢量图层 {source['id']} 缺少可用的切图。")
     node["children"] = [convert_tree(child, folder, assets, gaps) for child in source.get("children", [])]
     return node
 
@@ -122,7 +170,8 @@ def import_bundle(folder, output, layer, page_id):
     index, entry, data = select_board(folder, layer, page_id)
     board = data["artboard"]
     bounds = [0, 0, board["width"], board["height"]]
-    gaps = ["原始 Vibe 导出已过滤隐藏及画板外图层，缺少的源图层或矢量需返回 MasterGo 核对。"]
+    gaps = []
+    limitations = ["Vibe 导出仅包含画板内保留的可见图层，源图层和复杂视觉效果可回 MasterGo 核对。"]
     assets = {}
     root = convert_tree(data["root"], folder, assets, gaps)
     root["bounds"] = bounds
@@ -141,7 +190,7 @@ def import_bundle(folder, output, layer, page_id):
         "format": "design-dsl", "version": 1, "source": source,
         "coordinates": {"unit": "px", "rootBoundsRelativeTo": "artboard origin",
                         "childBoundsRelativeTo": "parent"},
-        "root": root, "assets": list(assets.values()), "gaps": gaps,
+        "root": root, "assets": list(assets.values()), "gaps": gaps, "limitations": limitations,
     }
     if output.exists():
         raise FileExistsError(f"Output directory already exists: {output}")

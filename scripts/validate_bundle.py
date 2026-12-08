@@ -228,7 +228,7 @@ def main():
     parser.add_argument("bundle", type=Path, help="Region directory or an explicit DSL JSON file")
     parser.add_argument("--expected-layer", help="The confirmed MasterGo selection's layer ID")
     args = parser.parse_args()
-    errors, gaps = [], []
+    errors, gaps, limitations = [], [], []
     assets = set()
     try:
         dsl = select_dsl(args.bundle)
@@ -243,12 +243,19 @@ def main():
         check_layout(data, errors, gaps)
         assets = check_assets(dsl.parent, data, errors, gaps)
         check_svg(dsl.parent, data, errors)
+        declared_limitations = data.get("limitations", [])
+        if not isinstance(declared_limitations, list) or any(not is_text(item) for item in declared_limitations):
+            errors.append("limitations must be an array of non-empty strings")
+        else:
+            limitations.extend(declared_limitations)
     except (OSError, ValueError, RuntimeError, OverflowError) as exc:
         errors.append(str(exc))
     for error in dict.fromkeys(errors):
         print(f"ERROR: {error}")
     for gap in dict.fromkeys(gaps):
         print(f"GAP: {gap}")
+    for limitation in dict.fromkeys(limitations):
+        print(f"NOTE: {limitation}")
     status = "invalid" if errors else "partial" if gaps else "valid"
     print(f"STATUS: {status} ({len(assets)} distinct asset paths checked)")
     return {"valid": 0, "partial": 1, "invalid": 2}[status]

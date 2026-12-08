@@ -5,48 +5,72 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+from time import perf_counter
 from urllib.parse import parse_qs, urlsplit
 
 
-def selection(url):
+def selection(url, require_artboard=True):
     parsed = urlsplit(url)
-    file_match = re.fullmatch(r"/file/(\d+)", parsed.path)
-    if parsed.netloc != "mastergo.com" or parsed.scheme != "https" or not file_match:
-        raise ValueError("Expected an HTTPS MasterGo file link")
-    query = parse_qs(parsed.query)
+    if parsed.netloc != "mastergo.com" or parsed.scheme != "https":
+        raise ValueError("Expected an HTTPS link on mastergo.com")
+    file_match = re.fullmatch(r"/file/(\d+)/?", parsed.path)
+    if not file_match:
+        raise ValueError("Open the share link and use its MasterGo /file/<ID> URL")
+    query = parse_qs(parsed.query, keep_blank_values=True)
     ids = []
     for key in ("page_id", "layer_id"):
         values = query.get(key, [])
+        if not values and not require_artboard:
+            ids.append("")
+            continue
         if len(values) != 1 or not re.fullmatch(r"\d+:\d+", values[0]):
             raise ValueError(f"Link must contain exactly one {key} with a valid ID")
         ids.append(values[0])
+    if ids[1] and not ids[0]:
+        raise ValueError("Link must contain page_id when layer_id is provided")
     return (file_match[1], *ids)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("url", help="MasterGo link containing both page_id and layer_id")
-    parser.add_argument("--vibe-out", type=Path, required=True, help="New directory for Vibe source data")
-    parser.add_argument("--out", type=Path, required=True, help="New directory for the ArkUI layout bundle")
+    parser.add_argument("url", help="MasterGo file, page or artboard link")
+    parser.add_argument("--check", action="store_true", help="Inspect an open CDP target without navigating or writing files")
+    parser.add_argument("--open", action="store_true", help="Allow opening the file as a new tab in the authorized CDP browser")
+    parser.add_argument("--vibe-out", type=Path, help="New directory for Vibe source data")
+    parser.add_argument("--out", type=Path, help="New directory for the ArkUI layout bundle")
     args = parser.parse_args()
     try:
-        file_id, page, layer = selection(args.url)
+        file_id, page, layer = selection(args.url, require_artboard=not args.check)
+        scripts = Path(__file__).resolve().parent
+        exporter = scripts.parent / "tools" / "mastergo-vibe"
+        capture = [
+            "node", str(exporter / "mg-export-raw.mjs"),
+            f"--file={file_id}", f"--page={page}", f"--layer={layer}",
+        ]
+        if args.check:
+            if args.open or args.out or args.vibe_out:
+                parser.error("--check does not accept --open, --out or --vibe-out")
+            return subprocess.run([*capture, "--check"]).returncode
+        if not args.vibe_out or not args.out:
+            parser.error("export requires --vibe-out and --out")
         vibe = args.vibe_out.resolve()
         output = args.out.resolve()
         if vibe.exists() or output.exists() or vibe.is_relative_to(output) or output.is_relative_to(vibe):
             raise ValueError("Use two new, separate output directories")
-        scripts = Path(__file__).resolve().parent
-        exporter = scripts.parent / "tools" / "mastergo-vibe"
+        if args.open:
+            capture.append("--open")
         common = f"--out={vibe}"
         commands = [
-            ["node", str(exporter / "mg-export-raw.mjs"), f"--file={file_id}", f"--page={page}", f"--layer={layer}", common],
-            ["node", str(exporter / "mg-images-webp.mjs"), f"--python={sys.executable}", "--allow-missing", common],
-            ["node", str(exporter / "mg-build-vibe.mjs"), "--all-boards", common],
-            [sys.executable, str(scripts / "import_vibe_bundle.py"), str(vibe),
-             "--page", page, "--layer", layer, "--out", str(output)],
+            ("capture", [*capture, common]),
+            ("assets", ["node", str(exporter / "mg-images-webp.mjs"), f"--python={sys.executable}", "--allow-missing", common]),
+            ("vibe", ["node", str(exporter / "mg-build-vibe.mjs"), "--all-boards", common]),
+            ("import", [sys.executable, str(scripts / "import_vibe_bundle.py"), str(vibe),
+                        "--page", page, "--layer", layer, "--out", str(output)]),
         ]
-        for command in commands:
+        for stage, command in commands:
+            start = perf_counter()
             subprocess.run(command, check=True)
+            print(f"TIMING {stage}={(perf_counter() - start) * 1000:.0f}ms", file=sys.stderr, flush=True)
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         parser.exit(2, f"ERROR: {exc}\n")
 

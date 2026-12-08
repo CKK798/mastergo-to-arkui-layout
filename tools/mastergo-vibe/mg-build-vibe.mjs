@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { boardsOf, imageOf, num, projectBoard, round } from './board-selection.mjs';
 
 const args = process.argv.slice(2);
 const arg = (name, def = '') => {
@@ -34,7 +35,6 @@ const FONT_MAP_FILE = path.join(FONT_DIR, 'icon-map.json');
 const FONT_MAP = fs.existsSync(FONT_MAP_FILE) ? JSON.parse(fs.readFileSync(FONT_MAP_FILE, 'utf8')) : {};
 
 const md5 = (s) => crypto.createHash('md5').update(String(s)).digest('hex');
-const round = (v, p = 2) => { const k = 10 ** p; return Math.round((v || 0) * k) / k; };
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const hex2 = (v) => clamp(Math.round(v * 255), 0, 255).toString(16).padStart(2, '0').toUpperCase();
 const colorHex = (c, alpha) => {
@@ -53,9 +53,6 @@ const paintColor = (p) => {
   if (p.color) return colorHex(p.color, p.a);
   return null;
 };
-const visible = (n) => n.vis !== false;
-const num = (v, def = 0) => (typeof v === 'number' && Number.isFinite(v) ? v : def);
-
 const normalizeName = (s) => String(s || '').replace(/[0-9]+/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
 const safeName = (s) => String(s || 'artboard').replace(/[\\/:*?"<>|%\r\n\t]+/g, '_').replace(/\s+/g, ' ').trim().slice(0, 48);
 
@@ -73,8 +70,8 @@ const typeOf = (n) => {
 const weightOf = (postscript = '', fontStyle = '') => {
   const s = `${postscript} ${fontStyle}`.toLowerCase();
   if (/black|heavy|extrabold|ultrabold/.test(s)) return 800;
-  if (/bold/.test(s)) return 700;
   if (/semibold|demi/.test(s)) return 600;
+  if (/bold/.test(s)) return 700;
   if (/medium/.test(s)) return 500;
   if (/light/.test(s)) return 300;
   if (/thin/.test(s)) return 200;
@@ -108,19 +105,6 @@ const gradOf = (paints) => {
     const dy = handles[1].y - handles[0].y;
     const angle = Math.round((Math.atan2(dy, dx) * 180) / Math.PI + 90 + 360) % 360;
     return { type: 'linear', angle, stops, from: handles[0], to: handles[1], alpha: p.a != null ? p.a : 1 };
-  }
-  return null;
-};
-const imageOf = (paints) => {
-  if (!Array.isArray(paints)) return null;
-  for (const p of paints) {
-    if (!p || p.vis === false || !p.img || !p.img.ref) continue;
-    return {
-      ref: p.img.ref,
-      scaleMode: p.img.scaleMode,
-      scaleModeName: p.img.scaleMode === 0 ? 'fill' : p.img.scaleMode === 1 ? 'fit' : 'crop',
-      transform: p.img.transform || null,
-    };
   }
   return null;
 };
@@ -188,69 +172,64 @@ const buildTextIndex = (dump) => {
   return T;
 };
 
-const resolveText = (n, T) => {
-  const style = n.tsid && T[n.tsid] ? T[n.tsid] : null;
-  const paint = (n.tp && n.tp[0] && n.tp[0].c && n.tp[0].c.find((c) => c && c.vis !== false && c.color)) || null;
-  const fallbackColor = (n.fills || []).find((f) => f && f.vis !== false && f.color);
-  const color = paint ? colorHex(paint.color, paint.a) : fallbackColor ? colorHex(fallbackColor.color, fallbackColor.a) : '#000000';
+const resolveText = (n, styles) => {
+  const runs = Array.isArray(n.tp) ? n.tp : [];
+  const textStyleId = n.tsid || (runs.length === 1 ? runs[0].sid : undefined);
+  const style = styles[textStyleId] || {};
+  const paint = runs[0]?.c?.find(candidate => candidate?.vis !== false && candidate?.color);
+  const fallbackColor = (n.fills || []).find(fill => fill?.vis !== false && fill?.color);
+  const actualColor = paintColor(paint) || paintColor(fallbackColor);
   const content = n.txt != null ? String(n.txt) : '';
-  let fontFamily = null;
-  let postscript = '';
-  let fontSize = null;
-  let lineHeight = null;
-  let weight = 400;
-  let letterSpacing = 0;
-  let inferred = false;
-  if (style) {
-    fontFamily = familyOf(style.postscriptName, style.fontFamily);
-    postscript = style.postscriptName || '';
-    fontSize = style.fontSize || null;
-    lineHeight = style.height ? Number(style.height) : style.fontDefaultLineHeight || null;
-    weight = weightOf(style.postscriptName, style.fontStyle);
-    letterSpacing = style.letterSpacing || 0;
-  }
-  if (!fontSize) {
-    const lines = content.split('\n').length;
-    const perLine = n.h > 0 ? n.h / Math.max(1, lines) : n.h;
+  let fontSize = num(style.fontSize);
+  let lineHeight = num(Number(style.height)) || num(style.fontDefaultLineHeight);
+  const postscript = style.postscriptName || '';
+  const hasNumericWeight = Number.isFinite(style.fontWeight) && style.fontWeight > 0;
+  const evidence = {
+    content: n.txt == null ? 'unavailable' : 'verified',
+    fontFamily: style.fontFamily ? 'verified' : postscript ? 'estimated' : 'unavailable',
+    fontWeight: hasNumericWeight ? 'verified' : 'estimated',
+    color: actualColor && runs.length <= 1 ? 'verified' : 'estimated',
+    alignHorizontal: [0, 1, 2].includes(n.taH) ? 'verified' : 'estimated',
+    alignVertical: [0, 1, 2].includes(n.taV) ? 'verified' : 'estimated',
+    letterSpacing: Number.isFinite(style.letterSpacing) ? 'verified' : 'unavailable',
+    fontSize: fontSize > 0 ? 'verified' : 'estimated',
+    lineHeight: lineHeight > 0 ? 'verified' : 'unavailable',
+  };
+  const inferred = fontSize <= 0;
+  if (inferred) {
+    const perLine = num(n.h) / content.split('\n').length;
     fontSize = guessFontSize(perLine);
-    lineHeight = lineHeight || Math.round(perLine);
-    inferred = true;
+    if (lineHeight <= 0 && perLine > 0) {
+      lineHeight = Math.round(perLine);
+      evidence.lineHeight = 'estimated';
+    }
     stats.textInferred++;
+  } else if (Number.isFinite(n.h)) {
+    bumpHeight(n.h, fontSize);
   }
   stats.textNodes++;
-  if (style && fontSize) bumpHeight(n.h, fontSize);
   return {
     content,
-    fontFamily,
+    fontFamily: style.fontFamily || (postscript ? familyOf(postscript) : undefined),
     postscriptName: postscript || undefined,
     fontSize: round(fontSize, 1),
-    fontWeight: weight,
-    lineHeight: lineHeight ? round(lineHeight, 2) : undefined,
-    letterSpacing: letterSpacing || undefined,
-    color,
+    fontWeight: hasNumericWeight ? style.fontWeight : weightOf(postscript, style.fontStyle),
+    lineHeight: lineHeight > 0 ? round(lineHeight, 2) : undefined,
+    letterSpacing: Number.isFinite(style.letterSpacing) ? style.letterSpacing : undefined,
+    letterSpacingUnit: style.letterSpacingUnit,
+    color: actualColor || '#000000',
     alignHorizontal: alignH(n.taH),
     alignVertical: alignV(n.taV),
     maxLines: n.tML || undefined,
     autoResize: n.tAR,
+    textStyleId,
+    runs: runs.length ? runs.map(run => ({
+      start: run.s, end: run.e, textStyleId: run.sid || undefined,
+      color: paintColor(run.c?.find(candidate => candidate?.vis !== false && candidate?.color)) || undefined,
+    })) : undefined,
+    evidence,
     inferredFontSize: inferred || undefined,
   };
-};
-
-const isAnnotationLike = (n, type, text) => {
-  if (type === 'text') {
-    const c = (n.tp && n.tp[0] && n.tp[0].c && n.tp[0].c[0] && n.tp[0].c[0].color) || null;
-    if (c && c.r > 0.98 && c.g < 0.02 && c.b < 0.02) {
-      const t = String(text || '');
-      if (/标注|注明|说明|点击|切图|交互|注意|示意|未完成/.test(t) || /标注|说明|切图|交互/.test(n.name || '')) return true;
-    }
-  }
-  if (/^(标注|说明|切图|交互说明|红点|蓝线)/.test(String(n.name || ''))) return true;
-  return false;
-};
-
-const boardsOf = (dump) => {
-  const b = dump.artboards || [];
-  return b.filter((x) => x && x.w > 0 && x.h > 0);
 };
 
 const kindOfBoard = (b) => {
@@ -330,10 +309,10 @@ const resolveImage = (img) => {
   if (!imageAssets.has(ref)) {
     const entry = IMAGE_BY_REF.get(ref);
     const file = entry ? `assets/images/${entry.webp}` : null;
-    const exists = !!file && fs.existsSync(path.join(OUT_ROOT, file));
+    const exists = !!file && !entry.error && fs.existsSync(path.join(OUT_ROOT, file));
     if (!exists) stats.missingImages++;
     stats.images++;
-    imageAssets.set(ref, { file, exists, sizeMode: img.scaleModeName });
+    imageAssets.set(ref, { file, exists, pixelWidth: entry?.srcW, pixelHeight: entry?.srcH, hasAlpha: entry?.hasAlpha });
   }
   return imageAssets.get(ref);
 };
@@ -355,6 +334,7 @@ const buildNode = (n, parentAbs, dump) => {
     type,
     bound: { x: round(num(n.x), 2), y: round(num(n.y), 2), width: abs.w, height: abs.h },
     absoluteBound: abs,
+    boundsEstimated: ![n.x, n.y, n.w, n.h].every(Number.isFinite),
   };
   const layout = {};
   if (n.fm === 1 || n.fm === 2) {
@@ -366,6 +346,7 @@ const buildNode = (n, parentAbs, dump) => {
     const align = ['start', 'center', 'end'];
     layout.justify = justify[n.ma] || 'start';
     layout.align = align[n.ca] || 'start';
+    node.layoutEvidence = { justify: justify[n.ma] ? 'verified' : 'estimated', align: align[n.ca] ? 'verified' : 'estimated' };
     if (n.fw) layout.wrap = n.fw;
   }
   if (Object.keys(layout).length) node.layout = layout;
@@ -391,9 +372,12 @@ const buildNode = (n, parentAbs, dump) => {
       kind: 'image',
       file: a.file,
       exists: a.exists,
-      scaleMode: a.scaleModeName,
+      scaleMode: img.scaleModeName,
       sourceRef: img.ref,
-      transform: img.transform ? { x: round(img.transform.x, 2), y: round(img.transform.y, 2), width: round(img.transform.width, 2), height: round(img.transform.height, 2) } : undefined,
+      transform: img.transform || undefined,
+      pixelWidth: a.pixelWidth,
+      pixelHeight: a.pixelHeight,
+      hasAlpha: a.hasAlpha,
     };
     if (node.text) node.text.content = node.text.content || '';
   }
@@ -413,31 +397,15 @@ const buildNode = (n, parentAbs, dump) => {
   node._fill = style.background || null;
   node._grad = grad || null;
   node._img = img ? { ref: img.ref, exists: node.asset.exists } : null;
-  node.children = [];
-  for (const k of kids) {
-    if (!visible(k)) continue;
-    if (isAnnotationLike(k, typeOf(k), k.txt)) {
-      stats.droppedAnnotation++;
-      continue;
-    }
-    const child = buildNode(k, abs, dump);
-    if (!child) continue;
-    node.children.push(child);
-  }
+  node.children = kids.map(child => buildNode(child, abs, dump));
   return node;
-};
-
-const pruneOutside = (node, board, dropped) => {
-  const b = node.absoluteBound;
-  const inside = b.x + b.w >= -1 && b.y + b.h >= -1 && b.x <= board.w + 1 && b.y <= board.h + 1;
-  if (!inside) { dropped.push({ id: node.id, name: node.name, type: node.type, abs: b }); return false; }
-  node.children = node.children.filter((c) => pruneOutside(c, board, dropped));
-  return true;
 };
 
 const cleanNode = (node) => {
   const out = { id: node.id, name: node.name, type: node.type, bound: node.bound };
+  if (node.boundsEstimated) out.boundsEstimated = true;
   if (node.layout) out.layout = node.layout;
+  if (node.layoutEvidence) out.layoutEvidence = node.layoutEvidence;
   if (node.style) out.style = node.style;
   if (node.text) out.text = node.text;
   if (node.asset) {
@@ -448,6 +416,9 @@ const cleanNode = (node) => {
     if (node.asset.width) out.asset.width = node.asset.width;
     if (node.asset.height) out.asset.height = node.asset.height;
     if (node.asset.iconfont) out.asset.iconfont = node.asset.iconfont;
+    for (const field of ['sourceRef', 'pixelWidth', 'pixelHeight', 'hasAlpha']) {
+      if (node.asset[field] !== undefined) out.asset[field] = node.asset[field];
+    }
     out.asset._inlineSvg = node.asset.svgInline;
   }
   if (node.absoluteBound) out.absoluteBound = node.absoluteBound;
@@ -675,16 +646,15 @@ const main = () => {
     dump.__T = buildTextIndex(dump);
     const boards = boardsOf(dump);
     for (const b of boards) {
-      dump.__byId = new Map(b.layers.map((l) => [l.id, l]));
-      const rootRaw = dump.__byId.get(b.id) || b.layers[0];
+      const { layers, root: rootRaw, droppedOutside: dropped, droppedAnnotations } = projectBoard(b);
+      dump.__byId = layers;
       if (!rootRaw) continue;
       const root = buildNode(rootRaw, { x: -num(rootRaw.x), y: -num(rootRaw.y) }, dump);
       root.bound = { x: 0, y: 0, width: round(b.w, 2), height: round(b.h, 2) };
       root.absoluteBound = { x: 0, y: 0, w: round(b.w, 2), h: round(b.h, 2) };
       root.name = b.name || root.name;
-      const dropped = [];
-      root.children = root.children.filter((c) => pruneOutside(c, b, dropped));
-      if (dropped.length) stats.droppedOutside += dropped.length;
+      stats.droppedOutside += dropped.length;
+      stats.droppedAnnotation += droppedAnnotations;
       const kind = kindOfBoard(b);
       const background = bgOfBoard(rootRaw) || '#FFFFFF';
       stats.boards++;
@@ -715,7 +685,8 @@ const main = () => {
   }
 
   const pageBoards = boardModels.filter((b) => b.kind === 'page');
-  const ordered = pageBoards.length ? pageBoards : boardModels;
+  const otherBoards = boardModels.filter(board => board.kind !== 'page');
+  const ordered = pageBoards.length ? (KEEP_ALL_BOARDS ? [...pageBoards, ...otherBoards] : pageBoards) : boardModels;
   const indexPages = [];
   const allClean = new Map();
   ordered.forEach((b, i) => {
@@ -751,7 +722,7 @@ const main = () => {
 
   });
 
-  const allBoardIndex = boardModels.filter((b) => b.kind !== 'page').map((b) => ({
+  const allBoardIndex = otherBoards.map((b) => ({
     id: b.id, name: b.name, kind: b.kind, pageId: b.pageId, width: b.width, height: b.height, nodeCount: b.nodeCount,
   }));
 
@@ -813,7 +784,7 @@ const main = () => {
 
   const pageListMd = indexPages.map((p) => `| ${p.seq} | ${p.name} | ${p.width}×${p.height} | ${p.nodeCount} | \`${p.json}\` | \`${p.svg}\` |`).join('\n');
   const componentListMd = components.slice(0, 20).map((c) => `| ${c.key} | ${c.name} | ${c.occurrences} | ${c.size ? c.size.w + '×' + c.size.h : '-'} |`).join('\n');
-  const readme = `# 焕新商城-优化01 · MasterGo → Vibe Coding 数据包
+  const readme = `# MasterGo → Vibe Coding 数据包
 
 > 自动生成于 ${new Date().toISOString()}。来源：\`https://mastergo.com/file/${source.fileId}\`（覆盖 ${indexPages.length} 个页面、${indexPages.reduce((a, p) => a + p.nodeCount, 0)} 个页面节点）。
 > 采集方式：复用本机已登录浏览器的 CDP 会话，从 MasterGo 设计器读取图层 DSL（不依赖 MCP 席位）。
@@ -851,7 +822,7 @@ const main = () => {
 | --- | --- | --- | --- | --- | --- |
 ${pageListMd}
 
-> 组件/切图/规范类画板（筛选标签、吸底按钮、加载圈、图标等）不进入页面清单，完整清单见 \`vibe/index.json\` 的 \`otherBoards\`。
+> 组件、切图及规范画板另见 \`vibe/index.json\` 的 \`otherBoards\`。
 
 ## 4. 复用组件（结构指纹聚类，Top 20）
 
@@ -881,7 +852,7 @@ ${componentListMd}
 
 1. 先读 \`vibe/index.json\` 选择目标页面。
 2. 让 AI 读取对应 \`vibe/pages/<seq>-<name>.json\` 与 \`vibe/tokens.json\`。
-3. 按 \`VIBE-PROMPT.md\` 的提示词生成 ArkTS（@ComponentV2 + @ObservedV2 VM）；每页对照 \`svg/<seq>-<name>.svg\` 验收。
+3. 按 \`VIBE-PROMPT.md\` 和现有项目约定实施 ArkUI 布局，对照 \`svg/<seq>-<name>.svg\` 核对每张画板。
 4. 图标优先用 \`assets/iconfont/*.svg\`（\`asset.iconfont\` 命中项），其余用 \`assets/icons/*.svg\`；图片用 \`assets/images/*.webp\`。
 `;
   fs.writeFileSync(path.join(OUT_ROOT, 'README.md'), readme, 'utf8');
@@ -892,18 +863,18 @@ ${componentListMd}
 
 ## 上下文
 
-- 设计基准：390 × 844（1x），单位换算 1px = 1vp，字号 1px = 1fp；页面可滚动时高度自适应。
+- 画板尺寸以节点文件为准。实施时按工程的单位、可用宽度、安全区和滚动行为处理。
 - 数据入口：先读 \`vibe/index.json\`，再按页面读 \`vibe/pages/<seq>-<name>.json\`；令牌读 \`vibe/tokens.json\`。
 - 结构字段：\`bound\` 相对父级；\`layout\` 描述 flex 方向/间距/内边距/对齐；\`style\` 描述背景/圆角/描边/阴影；\`text\` 描述字体与颜色。
 - 资源：\`assets/iconfont/*.svg\` 为品牌图标库（\`asset.iconfont\` 命中项优先）；\`assets/icons/*.svg\` 为其兜底矢量图标；\`assets/images/*.webp\` 为高质量图片；缺失资源标记 \`asset.exists=false\`。
 
 ## 约束
 
-1. 使用 @ComponentV2 薄壳 + 页面 VM（@ObservedV2 + @Trace），禁止新增 V1 装饰器/@CustomDialog/@Styles/@Extend。
+1. 使用项目实际采用的组件、主题和状态管理。已有页面从原路由进入，沿用原业务状态及事件契约。
 2. 标记 \`inferredFontSize=true\` 的文本字号是推断值，先按该值实现，并在注释标注 TODO 以设计稿复核。
 3. 布局优先按 \`layout\` 的 flex 语义实现（Row/Column + space + padding + justifyContent/alignItems），不要写死屏幕像素宽度。
 4. 颜色、圆角、间距一律取自 \`tokens.json\` 或页面节点，不要凭感觉改值。
-5. 交互（点击、输入、滚动、吸底、筛选弹窗）按页面命名与业务语义补全；设计稿未标注的交互先给可运行占位。
+5. 以源码和已确认的交互契约为准。新建布局时依据确认的范围留出后续事件接入点。
 
 ## 目标页面（可多选）
 

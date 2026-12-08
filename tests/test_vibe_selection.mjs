@@ -5,7 +5,7 @@ import { runInNewContext } from 'node:vm';
 
 const source = readFileSync(new URL('../tools/mastergo-vibe/mg-extract-fn.js', import.meta.url), 'utf8');
 
-function capture(layerId) {
+function capture(layerId, probe = false) {
   const reads = [];
   const layers = ['1:2', '1:3'].map(id => ({
     id, name: 'Same name', isFrame: true, type: 9, width: 390, height: 844, isVisible: true,
@@ -19,7 +19,8 @@ function capture(layerId) {
   const script = source
     .replace('__PID__', JSON.stringify('1:1'))
     .replace('__FILE_ID__', JSON.stringify('12'))
-    .replace('__LAYER_ID__', JSON.stringify(layerId));
+    .replace('__LAYER_ID__', JSON.stringify(layerId))
+    .replace('__PROBE__', JSON.stringify(probe));
   const result = runInNewContext(script, { window });
   return { result, reads, dump: window.__mgDump ? JSON.parse(window.__mgDump) : null };
 }

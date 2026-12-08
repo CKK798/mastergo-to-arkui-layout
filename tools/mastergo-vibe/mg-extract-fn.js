@@ -2,17 +2,38 @@
   const PID = __PID__;
   const FILE_ID = __FILE_ID__;
   const LAYER_ID = __LAYER_ID__;
+  const PROBE = __PROBE__;
   const mi = window.sourceManager && window.sourceManager.masterInstance;
-  if (!mi || !mi.bridge) return { ok: false, err: 'NO_BRIDGE' };
+  if (!mi?.bridge) {
+    const route = window.location?.pathname || '';
+    const text = (window.document?.body?.innerText || '').slice(0, 1800);
+    if (/无权查看|暂无访问权限|无访问权限|申请访问权限|access denied|permission denied|you (?:do not|don't) have (?:access|permission)/i.test(text)) {
+      return { ok: false, err: 'ACCESS_DENIED' };
+    }
+    if (/^\/(?:login|signin|sign-in)(?:\/|$)/i.test(route) || /请(?:先)?登录(?:后|查看)|登录后(?:可|查看)|sign in to (?:continue|view)/i.test(text)) {
+      return { ok: false, err: 'LOGIN_REQUIRED' };
+    }
+    return { ok: false, err: 'EDITOR_NOT_READY' };
+  }
   const br = mi.bridge;
-  const pd = br.getPageLayerDetail(PID);
-  if (!pd) return { ok: false, err: 'NO_PAGE' };
-  const layers = pd.layers || [];
+  const pages = br.getPageListVal() || [];
+  if (!pages.length) return { ok: false, err: 'EDITOR_NOT_READY' };
+  if (!PID) {
+    return { ok: true, pages: pages.filter(p => !p.isVirtual).map(p => ({ id: p.id, name: p.name })) };
+  }
+  const page = pages.find(p => p.id === PID);
+  if (!page) return { ok: false, err: 'PAGE_NOT_FOUND' };
+  let pd;
+  try { pd = br.getPageLayerDetail(PID); } catch {
+    return { ok: false, err: 'PAGE_NOT_READY', pageId: PID };
+  }
+  const layers = pd?.id === PID ? pd.layers || [] : [];
+  if (pd?.id !== PID || (!layers.length && !page.dataLoaded)) return { ok: false, err: 'PAGE_NOT_READY', pageId: PID };
+  if (LAYER_ID && !layers.length) return { ok: false, err: 'LAYER_NOT_ARTBOARD', pageId: PID };
+  if (PROBE && !layers.length) return { ok: true, pageId: PID, artboards: [] };
   if (!layers.length) {
-    let pl = []; try { pl = br.getPageListVal(); } catch (e) {}
-    const pg0 = pl.find(x => x.id === PID);
-    const loaded = !!(pg0 && pg0.dataLoaded);
-    const dump0 = { fileId: FILE_ID, page: { id: PID, name: pg0 ? pg0.name : '', bg: pd.backgroundColor || null }, artboards: [], textStyles: {}, stats: { artboards: 0, layers: 0, pageLayerTotal: 0 } };
+    const loaded = !!page.dataLoaded;
+    const dump0 = { fileId: FILE_ID, page: { id: PID, name: page.name || '', bg: pd?.backgroundColor || null }, artboards: [], textStyles: {}, stats: { artboards: 0, layers: 0, pageLayerTotal: 0 } };
     window.__mgDump = JSON.stringify(dump0);
     return { ok: true, empty: true, dataLoaded: loaded, boards: 0, layers: 0, pageLayerTotal: 0, len: window.__mgDump.length };
   }
@@ -31,8 +52,12 @@
   const isArtboard = (l) => l.isFrame && !l.isSection && l.type === 9 && l.width > 20 && l.height > 20 && !l.isNote &&
     (!l.parent || !byId.has(l.parent) || (byId.get(l.parent) && byId.get(l.parent).isSection));
   const boards = layers.filter(l => isArtboard(l) && (!LAYER_ID || l.id === LAYER_ID));
-  if (LAYER_ID && !boards.length) return { ok: false, err: 'LAYER_NOT_ARTBOARD' };
+  if (LAYER_ID && !boards.length) {
+    return { ok: false, err: page.dataLoaded === false ? 'PAGE_NOT_READY' : 'LAYER_NOT_ARTBOARD', pageId: PID };
+  }
   boards.sort((a, b) => (a.y - b.y) || (a.x - b.x));
+  const summaries = boards.map(b => ({ id: b.id, name: b.name, width: b.width, height: b.height }));
+  if (PROBE) return { ok: true, pageId: PID, pageName: page.name, artboards: summaries };
 
   const outBoards = [];
   let totalLayers = 0;
@@ -50,7 +75,7 @@
       try { d = br.getLayerData(id); } catch (e) {}
       const rec = { id: l.id, p: l.parent, name: l.name, t: l.type,
         x: l.x, y: l.y, w: l.width, h: l.height, rot: l.rotation, op: l.opacity,
-        vis: l.isVisible && !l.isHidden, clip: l.clip,
+        vis: l.isVisible !== false && !l.isHidden, clip: l.clip,
         rad: Array.isArray(l.cornerRadius) && l.cornerRadius.some(v => v) ? l.cornerRadius : null,
         isp: l.itemSpacing, pad: l.padding,
         fm: l.flexMode, ma: l.mainAxisAlignItems, ca: l.crossAxisAlignItems, fw: l.flexWrap, cs: l.crossSpacing,
@@ -87,12 +112,9 @@
     outBoards.push({ id: b.id, name: b.name, x: b.x, y: b.y, w: b.width, h: b.height, layers: recs });
   }
   const textStyles = {};
-  for (const t of (pd.texts || [])) textStyles[t.id] = { id: t.id, postscriptName: t.postscriptName, fontFamily: t.fontFamily, fontStyle: t.fontStyle, fontSize: t.fontSize, letterSpacing: t.letterSpacing, letterSpacingUnit: t.letterSpacingUnit, height: t.height, fontHeightPercent: t.fontHeightPercent, textCase: t.textCase, decoration: t.decoration, fontDefaultLineHeight: t.fontDefaultLineHeight };
-  let pageList = [];
-  try { pageList = br.getPageListVal(); } catch (e) {}
-  const pg = pageList.find(x => x.id === PID);
+  for (const t of (pd.texts || [])) textStyles[t.id] = { id: t.id, postscriptName: t.postscriptName, fontFamily: t.fontFamily, fontStyle: t.fontStyle, fontWeight: t.fontWeight, fontSize: t.fontSize, letterSpacing: t.letterSpacing, letterSpacingUnit: t.letterSpacingUnit, height: t.height, fontHeightPercent: t.fontHeightPercent, textCase: t.textCase, decoration: t.decoration, fontDefaultLineHeight: t.fontDefaultLineHeight };
   const dump = {
-    fileId: FILE_ID, page: { id: pd.id, name: pg ? pg.name : '', bg: pd.backgroundColor || null },
+    fileId: FILE_ID, page: { id: pd.id, name: page.name || '', bg: pd.backgroundColor || null },
     artboards: outBoards, textStyles,
     stats: { artboards: outBoards.length, layers: totalLayers, pageLayerTotal: layers.length }
   };

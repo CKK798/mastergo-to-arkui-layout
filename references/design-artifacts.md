@@ -17,7 +17,7 @@
 
 用户选择后，把采用的画板写入 `source.artboards`。数组项含 `name`、已知的 `layerId`、可辨认的 `variant`、已知的 `bounds`（`[x, y, width, height]`）和 `visualCues`。允许省略无法核验的字段。图层 ID 可用来查找对象；画板发生改版时仍可能保留原 ID，因此复用旧包前核对选定版本和关键特征。
 
-关键属性尽量保留原值和来源，例如 `evidence.bounds = { "status": "verified", "source": "mastergo_panel" }`。证据名用属性路径，例如 `bounds`、`style.fill`、`derivedBounds`。状态可以是 `verified`、`estimated` 或 `unavailable`，来源可用 `mastergo_panel`、`original_svg`、`screenshot` 或 `layout_inference`。把用于实现的推算结果写到独立字段及其证据中，原始标注继续保留；具体缺口可写入顶层的 `gaps` 字符串数组。
+关键属性尽量保留原值和来源，例如 `evidence.bounds = { "status": "verified", "source": "mastergo_panel" }`。证据名用属性路径，例如 `bounds`、`style.fill`、`layout.justify`、`derivedBounds`。状态可以是 `verified`、`estimated` 或 `unavailable`，来源可用 `mastergo_panel`、`original_svg`、`screenshot` 或 `layout_inference`。把用于实现的推算结果写到独立字段及其证据中，原始标注继续保留；具体缺口写入顶层的 `gaps` 字符串数组。通用采集规则可写入 `limitations` 字符串数组，校验器以 `NOTE` 输出说明。
 
 坐标要说明是父容器相对、画板相对还是画布全局坐标。混用时用节点上的 `coordinateSpace` 覆盖默认坐标基准，不能从数值大小猜坐标类型。参考 SVG 的变换、遮罩或吸附位置时保留换算依据；坐标或变换缺失时，先核对画面再决定 ArkUI 排版。
 
@@ -25,7 +25,7 @@
 
 每个确认区域一个目录。已有同名不同版本的目录时，使用带版本或短图层 ID 的目录名。用户已有的交付文件发生冲突时，记录冲突并保留原文件。项目同级的交付目录保存 DSL、原始切图和设计对照资料。实现采用某张切图时，先核对消费该资源的模块及其资源约定，再把切图复制到该模块对应的资源目录。例如商品模块的通用 ArkUI 图片放入 `feature/catalog/src/main/resources/base/media/`，然后通过模块支持的方式引用，如 `$r('app.media.ic_catalog_search_empty')`。应用源码通过打包后的模块资源引用，交付目录保留原始切图及清单。已有等价模块资源时可以直接复用。
 
-- `design.dsl.json` 是 UTF-8 JSON。顶层包含 `format`（`design-dsl`）、`version: 1`、`source`、`coordinates`、`root` 和 `assets`。可附 `svg`，以 `markup` 或 `path` 表示原始选区 SVG，二者选一。
+- `design.dsl.json` 是 UTF-8 JSON。顶层包含 `format`（`design-dsl`）、`version: 1`、`source`、`coordinates`、`root` 和 `assets`。可附 `svg`，以 `markup` 或 `path` 表示原始选区 SVG，二者选一。重建预览使用单独的 `preview` 相对路径。
 - `source` 记录应用、文件、页面、选区、链接、已知 ID 和提取方式。区分原生 DSL、浏览器重建、仅截图重建。多画板选区通过各节点的来源字段区分版本和状态。
 - `coordinates` 声明单位和原点，注明根尺寸相对于页面，以及子节点的坐标基准。`root` 递归记录可获得的名称、类型、位置及尺寸、样式、可见状态、文本、子节点和资源引用。对没有可靠真值的属性用 `estimated`（估算）或 `unavailable`（缺失）标记，读取到的值可标为 `verified`。有设计稿画板基准时，记录尺寸映射的依据。
 - `assets` 是数组，和 `切图清单.md` 一致，没有独立切图时使用空数组。每项至少提供 `path`（例如 `media/ic_profile_camera.svg`）和 `resourceName`（与文件主名相同），并记录来源画板或图层、用途、格式、透明度及建议显示尺寸；位图另记像素尺寸。清单用 Markdown 表格，第一列用反引号包住相同的相对路径。同图同用途优先复用，不同状态分别命名。
@@ -57,7 +57,7 @@ python "<skill目录>/scripts/validate_bundle.py" "<区域目录或DSL文件>" -
 python "<skill目录>/scripts/summarize_bundle.py" "<区域目录或DSL文件>" --max-depth 3 --max-nodes 30
 ```
 
-摘要分别标明根节点和子节点的坐标基准。排版与资源核对仍以完整 DSL 和可核验的证据为准。
+摘要分别标明根节点和子节点的坐标基准，也会显示采集说明。排版与资源核对仍以完整 DSL 和可核验的证据为准。
 
 ## 切图格式与导入
 

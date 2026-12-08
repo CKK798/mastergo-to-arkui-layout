@@ -3,6 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { boardsOf, imageOf, projectBoard } from './board-selection.mjs';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 
@@ -28,18 +29,16 @@ fs.mkdirSync(IMAGE_DIR, { recursive: true });
 const refMap = new Map();
 for (const f of fs.readdirSync(RAW_DIR).filter((x) => x.endsWith('.json'))) {
   const d = JSON.parse(fs.readFileSync(path.join(RAW_DIR, f), 'utf8'));
-  for (const b of d.artboards || []) {
-    for (const l of b.layers || []) {
-      for (const p of l.fills || []) {
-        if (!p || !p.img || !p.img.ref) continue;
-        const ref = p.img.ref;
-        const item = refMap.get(ref) || { ref, displayW: 0, displayH: 0, uses: 0, pages: [] };
-        item.uses++;
-        item.displayW = Math.max(item.displayW, Number(l.w) || 0);
-        item.displayH = Math.max(item.displayH, Number(l.h) || 0);
-        if (!item.pages.includes(d.page.name)) item.pages.push(d.page.name);
-        refMap.set(ref, item);
-      }
+  for (const board of boardsOf(d)) {
+    for (const layer of projectBoard(board).layers.values()) {
+      const image = imageOf(layer.fills);
+      if (!image) continue;
+      const item = refMap.get(image.ref) || { ref: image.ref, displayW: 0, displayH: 0, uses: 0, pages: [] };
+      item.uses++;
+      item.displayW = Math.max(item.displayW, Number(layer.w) || 0);
+      item.displayH = Math.max(item.displayH, Number(layer.h) || 0);
+      if (!item.pages.includes(d.page.name)) item.pages.push(d.page.name);
+      refMap.set(image.ref, item);
     }
   }
 }
@@ -105,7 +104,7 @@ fs.writeFileSync(MANIFEST, JSON.stringify(manifest, null, 2), 'utf8');
 const convertPy = fs.existsSync(path.join(SCRIPT_DIR, 'convert-webp.py'))
   ? path.join(SCRIPT_DIR, 'convert-webp.py')
   : path.join(OUT_ROOT, 'tools', 'convert-webp.py');
-const py = spawnSync(arg('python', 'python'), [convertPy, MANIFEST, IMAGE_DIR, QUALITY], { stdio: 'inherit' });
+const py = spawnSync(arg('python', 'python'), [convertPy, MANIFEST, IMAGE_DIR, QUALITY], { cwd: OUT_ROOT, stdio: 'inherit' });
 if (py.status !== 0) {
   console.error('WEBP_CONVERT_FAILED');
   process.exit(1);

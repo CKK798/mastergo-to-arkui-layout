@@ -243,6 +243,14 @@ def summarize_context(data, source, focused_layer, root_basis):
             yield f"  - … {len(gaps) - GAP_LIMIT} more"
     else:
         yield "- Declared gaps: unspecified"
+
+    limitations = data.get("limitations", [])
+    if isinstance(limitations, list) and limitations:
+        yield "- Capture notes:"
+        for limitation in islice(limitations, GAP_LIMIT):
+            text = compact(limitation)
+            if text:
+                yield f"  - {text}"
     artboards = source.get("artboards")
     if isinstance(artboards, list) and artboards:
         yield f"- Recorded artboards: {len(artboards)}"
